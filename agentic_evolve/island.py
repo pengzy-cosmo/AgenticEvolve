@@ -95,12 +95,19 @@ def _system_prompt(cfg: Config) -> str:
             f"- {name}/: read-only task resources, importable from {files}:\n"
             + "\n".join(f"    {path} ({size / 1000:.1f} kB)" for path, size in resources)
         )
+    ex = cfg.executor
+    limits = (
+        f"Time limits: {ex.analysis_timeout:g} seconds per analysis run; {ex.eval_timeout:g}"
+        " seconds per formal evaluation."
+        if analysis
+        else f"Time limit: {ex.eval_timeout:g} seconds per formal evaluation."
+    )
     parts.append(
         "Files, accessible only through your tools:\n"
         + "\n".join(file_lines)
         + f"\nEvery execution runs in a fresh temporary directory holding {held}:\n"
         "only stdout comes back, do not write outside it or use the network, and\n"
-        f"state persists across executions only through {files}.\n"
+        f"state persists across executions only through {files}.\n{limits}\n"
     )
     tools = [
         f"- read / write / edit: operate on {files}; read also serves the task resources."

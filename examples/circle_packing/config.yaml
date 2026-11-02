@@ -24,4 +24,5 @@ map_elites:
   features: [radius_gini]
 
 executor:
-  timeout: 60
+  eval_timeout: 60
+  analysis_timeout: 60

@@ -34,9 +34,8 @@ task:
     each on 10 fixed hidden arrival streams; the mean interarrival time is
     40 / u. Each run scores the mean tardiness, max(completion - due, 0),
     of jobs 501-2500 by arrival order (the first 500 are warm-up; arrivals
-    continue until the scored jobs finish). The whole evaluation (50 runs;
-    the simulations alone take about 20 seconds) must finish within 150
-    seconds. Metrics:
+    continue until the scored jobs finish). Without the calls to priority,
+    the 50 runs take about 20 seconds. Metrics:
     - tardiness_ratio: per scenario, mean tardiness over the 10 streams
       divided by that of the published rule R1 on
       the same streams; geometric mean of the 5 ratios. Zero tardiness is
@@ -54,4 +53,5 @@ map_elites:
   features: [complexity, spt_divergence]
 
 executor:
-  timeout: 150
+  eval_timeout: 150
+  analysis_timeout: 150

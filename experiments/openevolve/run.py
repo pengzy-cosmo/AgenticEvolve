@@ -17,10 +17,10 @@ OpenEvolve's OpenAI-compatible client:
     reasoning_effort: high          # optional; omitted means the provider default
 
 Mirrors openevolve-run.py's assembly (load_config -> OpenEvolve -> run) and
-adds: the task description as the system message, our client (output-limit
-field, usage records), per-run log directories, a snapshot of the task
-directory (the run executes from the snapshot), and run.json with the
-effective request parameters. Evaluation and request records land in evals/
+adds: the task description and evaluation time limit as the system message,
+our client (output-limit field, usage records), per-run log directories, a
+snapshot of the task directory (the run executes from the snapshot), and
+run.json with the effective request parameters. Evaluation and request records land in evals/
 and usage/ inside the run directory; OpenEvolve's own output goes to
 openevolve_output/.
 """
@@ -74,7 +74,11 @@ def main() -> None:
 
     config = load_config(snapshot / "openevolve_config.yaml")
     config.random_seed = args.seed
-    config.prompt.system_message = task.task.description
+    # The same time-limit statement as our system prompt.
+    config.prompt.system_message = (
+        f"{task.task.description.strip()}\n\n"
+        f"Time limit: {task.executor.eval_timeout:g} seconds per formal evaluation.\n"
+    )
     config.llm.primary_model = llm["model"]
     config.llm.api_base = llm["api_base"]
     config.llm.api_key = os.environ[llm["api_key_env"]]

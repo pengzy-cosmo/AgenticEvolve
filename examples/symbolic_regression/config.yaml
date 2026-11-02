@@ -38,4 +38,5 @@ map_elites:
   features: [complexity]
 
 executor:
-  timeout: 30
+  eval_timeout: 30
+  analysis_timeout: 30

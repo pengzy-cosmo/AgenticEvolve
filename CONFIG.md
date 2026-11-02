@@ -43,7 +43,8 @@ map_elites:
   feature_bins: 10                     # bins per feature axis
 
 executor:
-  timeout: 120                         # seconds per evaluation or analysis execution
+  eval_timeout: 120                    # seconds per formal evaluation
+  analysis_timeout: 120                # seconds per analysis run
   output_limit: 10000                  # byte limit per stdout/stderr stream;
                                        # analysis returns it, evaluation failures archive it
   sandbox: auto                        # auto, required, or disabled (see below)

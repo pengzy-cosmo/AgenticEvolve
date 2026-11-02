@@ -70,7 +70,7 @@ class Executor:
         parts = []
         if timed_out:
             status = "timeout"
-            parts.append(f"error: analysis timed out after {self.cfg.timeout}s")
+            parts.append(f"error: analysis timed out after {self.cfg.analysis_timeout}s")
         elif code != 0:
             status = "error"
             parts.append(f"exit code: {code}")
@@ -101,7 +101,7 @@ class Executor:
             code, out, err, timed_out = await self._run(cmd, tmp, evaluation=True)
             if timed_out:
                 raise EvaluationError(
-                    f"evaluation timed out after {self.cfg.timeout}s", status="timeout"
+                    f"evaluation timed out after {self.cfg.eval_timeout}s", status="timeout"
                 )
             output = f"stdout:\n{out}\nstderr:\n{err}"
             if code != 0:
@@ -160,7 +160,7 @@ class Executor:
         try:
             out, err, code = await asyncio.wait_for(
                 asyncio.gather(self._drain(proc.stdout), self._drain(proc.stderr), proc.wait()),
-                self.cfg.timeout,
+                self.cfg.eval_timeout if evaluation else self.cfg.analysis_timeout,
             )
         except TimeoutError:
             return None, "", "", True

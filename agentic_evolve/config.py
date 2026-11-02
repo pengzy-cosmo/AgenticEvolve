@@ -52,7 +52,8 @@ class MapElitesConfig:
 
 @dataclass
 class ExecutorConfig:
-    timeout: float = 120.0
+    eval_timeout: float = 120.0
+    analysis_timeout: float = 120.0
     output_limit: int = 10_000
     sandbox: str = "auto"
 

@@ -416,6 +416,8 @@ def evaluate(program_path):
 
     async def scenario(agent, prompt):
         nonlocal analysis_status
+        limits = "Time limits: 0.5 seconds per analysis run; 0.5 seconds per formal evaluation."
+        assert limits in agent.system
         yield usage(100)
         await agent.call("write", path="analysis.py", content="import time\ntime.sleep(5)\n")
         analysis = await agent.call("run_analysis")

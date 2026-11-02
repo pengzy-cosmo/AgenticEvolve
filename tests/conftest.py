@@ -135,7 +135,12 @@ def run_task(monkeypatch, tmp_path):
                         "features": ["feature"],
                         "feature_bins": 10,
                     },
-                    "executor": {"timeout": timeout, "output_limit": 10_000, "sandbox": sandbox},
+                    "executor": {
+                        "eval_timeout": timeout,
+                        "analysis_timeout": timeout,
+                        "output_limit": 10_000,
+                        "sandbox": sandbox,
+                    },
                     "compact": {
                         "compact_threshold": compact_threshold,
                         "safety_threshold": safety_threshold,

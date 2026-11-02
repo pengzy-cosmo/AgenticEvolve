@@ -128,7 +128,8 @@ def main():
             "llm": {"model": "deepseek-flash"},
             "evolution": BUDGET,
             "map_elites": {"features": ["complexity"]},
-            "executor": {"timeout": 30},  # LLM-SR's evaluation time limit, for all executions
+            # LLM-SR's evaluation time limit, also applied to analysis runs
+            "executor": {"eval_timeout": 30, "analysis_timeout": 30},
         }
         (task / "config.yaml").write_text(yaml.dump(config, Dumper=_Dumper, sort_keys=False))
     print(f"wrote {len(list(args.out.iterdir()))} tasks to {args.out}")
