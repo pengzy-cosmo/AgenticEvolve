@@ -4,41 +4,52 @@ Evolutionary program search with persistent LLM agents.
 
 Paper: [arXiv:2610.31326](https://arxiv.org/abs/2610.31326)
 
-![Architecture](docs/architecture.png)
+![Architecture](https://raw.githubusercontent.com/pengzy-cosmo/AgenticEvolve/main/docs/architecture.png)
 
 Each island is run by one LLM session that persists for the whole search. Between commits, the agent can run its own analysis scripts; only committed programs are formally evaluated. Every commit is recorded in an archive with a MAP-Elites grid per island, and islands receive elites from their ring neighbors through migration.
 
 ## Installation
 
-Python 3.12+ and `uv`.
+Requires Python 3.12+.
 
 ```bash
-uv sync
+uv add python-agentic-evolve
+# or
+pip install python-agentic-evolve
 ```
+
+Candidate programs, analysis scripts, and evaluators run in the same Python environment as `agentic-evolve`, so install any packages your task needs (such as `numpy` or `scipy`) into that environment.
 
 ## Quick start
 
 ```bash
 export DEEPSEEK_API_KEY=...
-uv run agentic-evolve examples/online_bin_packing/config.yaml
+agentic-evolve path/to/config.yaml
 ```
 
 `--override` merges a second YAML file over the config: dictionaries merge, other values replace.
 
 ```bash
-uv run agentic-evolve examples/online_bin_packing/config.yaml --override override.yaml
+agentic-evolve path/to/config.yaml --override override.yaml
 ```
 
-Settings and defaults: [CONFIG.md](CONFIG.md).
+Settings and defaults: [CONFIG.md](https://github.com/pengzy-cosmo/AgenticEvolve/blob/main/CONFIG.md).
 
 ## Examples
 
 | Example | Task |
 |---|---|
-| [circle_packing](examples/circle_packing) | 26 circles in the unit square, maximizing the sum of radii. The minimal task directory. |
-| [online_bin_packing](examples/online_bin_packing) | A priority rule for online bin packing, in FunSearch's setting. |
-| [dynamic_job_shop](examples/dynamic_job_shop) | A dispatching rule for a dynamic job shop, against a published rule. |
-| [symbolic_regression](examples/symbolic_regression) | The equation behind an oscillator's data, under the LLM-SRBench protocol. |
+| [circle_packing](https://github.com/pengzy-cosmo/AgenticEvolve/tree/main/examples/circle_packing) | 26 circles in the unit square, maximizing the sum of radii. The minimal task directory. |
+| [online_bin_packing](https://github.com/pengzy-cosmo/AgenticEvolve/tree/main/examples/online_bin_packing) | A priority rule for online bin packing, in FunSearch's setting. |
+| [dynamic_job_shop](https://github.com/pengzy-cosmo/AgenticEvolve/tree/main/examples/dynamic_job_shop) | A dispatching rule for a dynamic job shop, against a published rule. |
+| [symbolic_regression](https://github.com/pengzy-cosmo/AgenticEvolve/tree/main/examples/symbolic_regression) | The equation behind an oscillator's data, under the LLM-SRBench protocol. |
+
+From a clone of this repository:
+
+```bash
+uv sync
+uv run agentic-evolve examples/online_bin_packing/config.yaml
+```
 
 ## Defining a task
 
@@ -73,8 +84,8 @@ Runs store token counts. Cost is estimated at plot time from the mycode model ca
 
 ## Notes
 
-- OS sandboxing uses the built-in `sandbox-exec` on macOS and requires `bubblewrap` with unprivileged user namespaces on Linux. Windows runs without an OS sandbox. See [CONFIG.md](CONFIG.md) for sandbox settings.
-- For the paper's experiment matrices and baseline runners, see [experiments/README.md](experiments/README.md).
+- OS sandboxing uses the built-in `sandbox-exec` on macOS and requires `bubblewrap` with unprivileged user namespaces on Linux. Windows runs without an OS sandbox. See [CONFIG.md](https://github.com/pengzy-cosmo/AgenticEvolve/blob/main/CONFIG.md) for sandbox settings.
+- For the paper's experiment matrices and baseline runners, see [experiments/README.md](https://github.com/pengzy-cosmo/AgenticEvolve/blob/main/experiments/README.md).
 
 ## Citation
 
@@ -93,11 +104,12 @@ The experiments in the paper used tags `v0.1.0` to `v0.2.1`. Their source and ru
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/pengzy-cosmo/AgenticEvolve/blob/main/LICENSE).
 
 ## Development
 
 ```bash
+uv sync
 uv run ruff format .
 uv run ruff check .
 uv run ty check

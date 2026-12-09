@@ -8,13 +8,38 @@ version = "0.4.0"
 description = "AgenticEvolve: LLM program evolution by persistent agentic sessions."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.12"
-dependencies = [
-    "mycode-sdk>=0.21.0,<0.22",
-    "numpy>=2.5.1",
-    "pyyaml>=6.0",
-    "scipy>=1.18.0",
+authors = [
+    { name = "The AgenticEvolve Authors" },
 ]
+requires-python = ">=3.12"
+keywords = [
+    "llm",
+    "evolutionary-algorithms",
+    "program-search",
+    "map-elites",
+    "ai-agents",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "mycode-sdk>=0.22.2,<0.23",
+    "pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/pengzy-cosmo/AgenticEvolve"
+Repository = "https://github.com/pengzy-cosmo/AgenticEvolve"
+Issues = "https://github.com/pengzy-cosmo/AgenticEvolve/issues"
+Paper = "https://arxiv.org/abs/2610.31326"
 
 [project.scripts]
 agentic-evolve = "agentic_evolve.cli:main"
@@ -26,7 +51,9 @@ dev = [
     "ruff>=0.16.1",
     "ty>=0.0.65",
 ]
-symbolic-regression = [
+examples = [
+    "numpy>=2.0",
+    "scipy>=1.14",
     "sympy>=1.14.0",
 ]
 openevolve = [
@@ -34,7 +61,7 @@ openevolve = [
 ]
 
 [tool.uv]
-default-groups = ["dev", "symbolic-regression"]
+default-groups = ["dev", "examples"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentic_evolve"]
