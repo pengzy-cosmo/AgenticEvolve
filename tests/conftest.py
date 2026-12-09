@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import AsyncIterator, Callable
+from functools import partial
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 import yaml
@@ -15,9 +17,8 @@ from agentic_evolve.controller import Controller
 
 
 class ScriptedAgent:
-    scenario: ClassVar[Callable[[ScriptedAgent, str], AsyncIterator[Event]]]
-
-    def __init__(self, **kwargs):
+    def __init__(self, scenario: Callable[[ScriptedAgent, str], AsyncIterator[Event]], **kwargs):
+        self.scenario = scenario
         self.session_id = kwargs["session_id"]
         self.system = kwargs["system"]
         self.tools = {spec.name: spec for spec in kwargs["tools"]}
@@ -32,7 +33,7 @@ class ScriptedAgent:
 
     async def achat(self, prompt: str, **kwargs):
         self.cancelled = False
-        async for event in type(self).scenario(self, prompt):
+        async for event in self.scenario(self, prompt):
             yield event
             if self.cancelled:
                 yield CancelledEvent()
@@ -51,6 +52,10 @@ def usage(tokens: int) -> Event:
     return UsageEvent(context_tokens=tokens, turn_usage={}, turn_cost=None, turn_duration_ms=None)
 
 
+def archive_records(run_dir: Path) -> list[dict]:
+    return [json.loads(line) for line in (run_dir / "archive.jsonl").read_text().splitlines()]
+
+
 DEFAULT_EVALUATOR = """\
 def evaluate(program_path):
     namespace = {}
@@ -64,8 +69,6 @@ def evaluate(program_path):
 
 @pytest.fixture
 def run_task(monkeypatch, tmp_path):
-    monkeypatch.setattr("agentic_evolve.island.Agent", ScriptedAgent)
-
     async def run(
         scenario,
         *,
@@ -81,8 +84,9 @@ def run_task(monkeypatch, tmp_path):
         max_tokens: int | None = None,
         compact_threshold: float = 0.7,
         safety_threshold: float = 0.9,
-        timeout: float = 2.0,
-        sandbox: str = "auto",
+        eval_timeout: float = 5.0,
+        analysis_timeout: float = 5.0,
+        sandbox: str = "disabled",
         initial_program: str = "SCORE = 0\nFEATURE = 0\n",
         evaluator: str = DEFAULT_EVALUATOR,
         resources: dict[str, str] | None = None,
@@ -136,8 +140,8 @@ def run_task(monkeypatch, tmp_path):
                         "feature_bins": 10,
                     },
                     "executor": {
-                        "eval_timeout": timeout,
-                        "analysis_timeout": timeout,
+                        "eval_timeout": eval_timeout,
+                        "analysis_timeout": analysis_timeout,
                         "output_limit": 10_000,
                         "sandbox": sandbox,
                     },
@@ -150,10 +154,11 @@ def run_task(monkeypatch, tmp_path):
             )
         )
 
-        ScriptedAgent.scenario = scenario
+        monkeypatch.setattr("agentic_evolve.island.Agent", partial(ScriptedAgent, scenario))
         run_dir = tmp_path / "run"
         run_dir.mkdir()
-        await Controller(load_config(config_path), run_dir).run()
+        async with asyncio.timeout(30):
+            await Controller(load_config(config_path), run_dir).run()
         return run_dir
 
     return run
