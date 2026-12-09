@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "python-agentic-evolve"
-version = "0.4.0"
+version = "0.4.1"
 description = "AgenticEvolve: LLM program evolution by persistent agentic sessions."
 readme = "README.md"
 license = "MIT"
@@ -65,6 +65,14 @@ default-groups = ["dev", "examples"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentic_evolve"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "agentic_evolve",
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
