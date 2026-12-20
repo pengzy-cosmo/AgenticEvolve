@@ -68,8 +68,8 @@ Paths in `task` are relative to the config file. The evaluator's dict must conta
 evolution:
   max_analyses_per_commit: 0           # No-analysis mode
 llm:
-  model: qwen3.8-27b
-  provider: alibaba
+  model: qwen/qwen3.8-27b
+  provider: openrouter
 ```
 
 ## Modes
