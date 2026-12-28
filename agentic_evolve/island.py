@@ -1,5 +1,9 @@
 """Island: one persistent LLM session evolving one program.
 
+Each island works in its own directory, the workspace, which is kept for the
+whole run. The model and its analysis code can create any files there. A commit
+evaluates and records only program.py.
+
 The six tools are closures over the island's state. All of them are async, so
 they run as tasks on the shared event loop and ``agent.cancel()`` can cancel an
 in-flight evaluation. The commit tool keeps everything after the evaluation
@@ -35,29 +39,22 @@ from mycode.tools import AsyncToolRunner
 from agentic_evolve.archive import Archive, Behavior, CommitRecord
 from agentic_evolve.config import Config
 from agentic_evolve.executor import EvaluationError, Executor
+from agentic_evolve.workspace import DISPLAY_LIMIT, FileError, Workspace
 
 logger = logging.getLogger(__name__)
 
 DRIVER_MESSAGE = "Continue."
 
-
-def resource_files(cfg: Config) -> list[tuple[str, int]]:
-    """List resource paths as exposed to the model, with sizes in bytes."""
-
-    if cfg.task.resources is None:
-        return []
-    root = Path(cfg.task.resources)
-    files = [
-        path
-        for path in root.rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"
-    ]
-    return sorted(
-        (f"{root.name}/{path.relative_to(root).as_posix()}", path.stat().st_size) for path in files
-    )
+# Bounds what opening and compaction messages inline into the prompt.
+_INLINE_LIMIT = 20_000
+_LISTING_LIMIT = 100
 
 
-def _system_prompt(cfg: Config) -> str:
+def _size(size: int) -> str:
+    return f"{size / 1000:.1f} kB"
+
+
+def _system_prompt(cfg: Config, resources: list[tuple[str, int]]) -> str:
     """The running contract: task, feedback semantics, capabilities. It varies
     only with the task and with the analysis capability; runtime state (program,
     budget, compaction) is communicated in messages, never here."""
@@ -81,20 +78,50 @@ def _system_prompt(cfg: Config) -> str:
         "  the commit's metrics, the island's best commit, its MAP-Elites, and\n"
         "  periodically migration candidates: top elites of the neighboring islands.\n",
     ]
-    file_lines = ["- program.py: the evolving candidate; only this file is formally evaluated."]
+    file_lines = [
+        "- Your workspace is a directory that is kept for the whole run. You can create\n"
+        "  any files you need in it.",
+        "- program.py, in the workspace, is the program you are improving.",
+    ]
     if analysis:
         file_lines.append(
-            "- analysis.py: your workspace for investigating hypotheses; it may `import program`."
+            "- analysis.py, in the workspace, is a script you write and run with run_analysis."
         )
-    resources = resource_files(cfg)
-    held = files
+    evaluated = "program.py"
     if resources:
         name = Path(cast(str, cfg.task.resources)).name
-        held = f"{files.replace(' and ', ', ')} and {name}/"
+        evaluated = f"program.py and {name}/"
         file_lines.append(
-            f"- {name}/: read-only task resources, importable from {files}:\n"
-            + "\n".join(f"    {path} ({size / 1000:.1f} kB)" for path, size in resources)
+            f"- {name}/ is reserved for task resources. Each execution gets a fresh copy.\n"
+            f"  Changes to the copy are discarded. {files} can import modules from it.\n"
+            + "\n".join(f"    {path} ({_size(size)})" for path, size in resources)
         )
+    parts.append("Files:\n" + "\n".join(file_lines) + "\n")
+    tools = [
+        "- read / write / edit: work on files in the workspace."
+        + (" Task resources are read-only through these tools." if resources else "")
+    ]
+    if analysis:
+        tools.append(
+            "- run_analysis: run analysis.py in the workspace and return its stdout and\n"
+            "  stderr. The script can read and change any file in the workspace, including\n"
+            f"  program.py. You can run it up to {max_analyses} times per commit cycle."
+        )
+    tools.append(
+        "- commit: run the formal evaluator on program.py, append the program and result\n"
+        "  to the archive, and return the feedback above. The evaluation runs in a\n"
+        f"  separate directory that contains only {evaluated}, so program.py\n"
+        "  cannot use other files from the workspace. Formal metrics are available\n"
+        "  only through commit. A failed evaluation is recorded and consumes budget like\n"
+        "  any other commit; its feedback is the exception type and line, plus the\n"
+        "  message when the evaluator itself rejected the program."
+    )
+    tools.append(
+        "- read_commit: preview a recorded program or pass save_to to write the full\n"
+        "  source to a workspace file, overwriting it if it exists. To restore a commit\n"
+        '  as the current candidate, use save_to="program.py".'
+    )
+    parts.append("Tools:\n" + "\n".join(tools) + "\n")
     ex = cfg.executor
     limits = (
         f"Time limits: {ex.analysis_timeout:g} seconds per analysis run; {ex.eval_timeout:g}"
@@ -103,34 +130,9 @@ def _system_prompt(cfg: Config) -> str:
         else f"Time limit: {ex.eval_timeout:g} seconds per formal evaluation."
     )
     parts.append(
-        "Files, accessible only through your tools:\n"
-        + "\n".join(file_lines)
-        + f"\nEvery execution runs in a fresh temporary directory holding {held}:\n"
-        "only stdout comes back, do not write outside it or use the network, and\n"
-        f"state persists across executions only through {files}.\n{limits}\n"
+        f"Code in {files} must not use the network or write files\n"
+        f"outside the directory it runs in.\n{limits}\n"
     )
-    tools = [
-        f"- read / write / edit: operate on {files}; read also serves the task resources."
-        if resources
-        else f"- read / write / edit: operate on {files}."
-    ]
-    if analysis:
-        tools.append(
-            "- run_analysis: execute the current analysis.py and return its output, up to\n"
-            f"  {max_analyses} runs per commit cycle."
-        )
-    tools.append(
-        "- commit: run the formal evaluator on program.py, append the program and result\n"
-        "  to the archive, and return the feedback above. Formal metrics are available\n"
-        "  only through commit. A failed evaluation is recorded and consumes budget like\n"
-        "  any other commit; its feedback is the exception type and line, plus the\n"
-        "  message when the evaluator itself rejected the program."
-    )
-    tools.append(
-        "- read_commit: return the full program.py of a recorded commit; write it to\n"
-        "  program.py to continue from it."
-    )
-    parts.append("Tools:\n" + "\n".join(tools) + "\n")
     parts.append(
         "Experiment loop, repeated until the framework tells you to stop:\n"
         "1. Form a hypothesis from the current program and the feedback so far.\n"
@@ -169,7 +171,7 @@ END_INSTRUCTION = (
 
 SUMMARY_INSTRUCTION = """\
 Ignore the running contract; do not call tools. Your context is being reset. A
-successor will continue from the current program.py and the archive state, but
+successor will continue from the workspace files and the archive state, but
 without this conversation. Write a concise handoff covering exactly:
 1. Approaches already tried that failed, and why each failed.
 2. Facts about the problem and data established by your experiments.
@@ -185,20 +187,18 @@ class Island:
         config: Config,
         archive: Archive,
         executor: Executor,
+        workspace: Workspace,
         session_dir: Path,
-        initial_program: str,
         initial_metrics: dict,
     ):
         self.id = island_id
         self.cfg = config
         self.archive = archive
         self.executor = executor
+        self.workspace = workspace
         self.session_dir = session_dir
 
-        self.program = initial_program
         self.initial_metrics = initial_metrics
-        self.analysis = ""
-        self.resource_names = {path for path, _ in resource_files(config)}
         self.analysis_count = 0
         self.commit_count = 0
         self.request_count = 0
@@ -214,7 +214,7 @@ class Island:
         self.shown_migration_ids: set[str] = set()
         self._cancel_requested = False
 
-        self.system_prompt = _system_prompt(config)
+        self.system_prompt = _system_prompt(config, workspace.resource_files)
         self.agent = self._make_agent(str(self.id))
 
     # ------------------------------------------------------------------
@@ -405,7 +405,7 @@ class Island:
 
     def _opening_message(self) -> str:
         parts = [
-            f"Current program.py:\n```python\n{self.program}\n```",
+            self._program_section(),
             f"Initial evaluation:\n{self._format_metrics(self.initial_metrics)}",
             self._budget_line(),
             "Begin.",
@@ -415,7 +415,8 @@ class Island:
     def _compact_message(self, summary: str) -> str:
         parts = [
             "Your context was compacted; you are continuing this run. Current state follows.",
-            f"Current program.py:\n```python\n{self.program}\n```",
+            self._program_section(),
+            self._workspace_section(),
         ]
         last = self.archive.records.get(f"{self.id}-{self.commit_count}")
         if last is not None:
@@ -440,6 +441,22 @@ class Island:
         parts.append("Continue.")
         return "\n\n".join(parts)
 
+    def _program_section(self) -> str:
+        program = self.workspace.read_program()
+        if program is None:
+            return "Current program.py:\n(does not exist or is not a text file)"
+        if len(program) > _INLINE_LIMIT:
+            size = _size(len(program.encode("utf-8")))
+            return f"Current program.py:\n({size}, not inlined; use read to inspect)"
+        return f"Current program.py:\n```python\n{program}\n```"
+
+    def _workspace_section(self) -> str:
+        files = self.workspace.list_files()
+        lines = [f"{path} ({_size(size)})" for path, size in files[:_LISTING_LIMIT]]
+        if len(files) > _LISTING_LIMIT:
+            lines.append(f"... and {len(files) - _LISTING_LIMIT} more files")
+        return "Workspace files:\n" + ("\n".join(lines) or "(none)")
+
     @staticmethod
     def _format_metrics(metrics: dict) -> str:
         # Verbatim values: rounding here would lose information the model acts on.
@@ -457,67 +474,42 @@ class Island:
     # Tools
     # ------------------------------------------------------------------
 
-    def _file_error(self, path: str, *, writing: bool = False) -> str | None:
-        analysis = self.cfg.evolution.max_analyses_per_commit > 0
-        if path == "program.py" or (path == "analysis.py" and analysis):
-            return None
-        if path in self.resource_names:
-            return f"error: {path} is a read-only task resource" if writing else None
-        usable = '"program.py" or "analysis.py"' if analysis else '"program.py"'
-        if self.resource_names:
-            usable += " or a task resource path"
-        return f"error: unknown path {path!r}; use {usable}"
-
-    def _get_file(self, path: str) -> str:
-        if path == "program.py":
-            return self.program
-        if path == "analysis.py":
-            return self.analysis
-        # A listed resource path; its first component is the resources directory name.
-        try:
-            return (Path(cast(str, self.cfg.task.resources)).parent / path).read_text()
-        except UnicodeDecodeError:
-            return f"error: {path} is not a text file; use it from analysis.py"
-
-    def _set_file(self, path: str, content: str) -> None:
-        if path == "program.py":
-            self.program = content
-        else:
-            self.analysis = content
-
     def _build_tools(self) -> list[ToolSpec]:
         island = self
         max_analyses = self.cfg.evolution.max_analyses_per_commit
-        target = "program.py or analysis.py" if max_analyses else "program.py"
-        path_doc = '"program.py" or "analysis.py".' if max_analyses else '"program.py".'
-        read_target, read_doc = target, path_doc
-        if self.resource_names:
-            read_target = f"{target} or a task resource"
+        path_doc = 'Path relative to the workspace, such as "program.py".'
+        read_target, read_doc = "a file in the workspace", path_doc
+        if self.workspace.resource_files:
+            read_target = "a file in the workspace or a task resource"
             read_doc = (
-                path_doc[:-1] + f', or a resource path such as "{sorted(self.resource_names)[0]}".'
+                path_doc[:-1]
+                + f', or a resource path such as "{self.workspace.resource_files[0][0]}".'
             )
 
         @tool(
-            description=f"Read the current content of {read_target}.",
-            parameters={"path": read_doc},
+            description=f"Read text from {read_target}. Follow the continuation hint for more.",
+            parameters={
+                "path": read_doc,
+                "offset": "Optional 1-based starting line number (default 1).",
+                "limit": "Optional maximum number of lines to return.",
+                "column": "1-based starting character on the first requested line (default 1).",
+            },
         )
-        async def read(path: str) -> str:
-            if error := island._file_error(path):
-                return error
-            return island._get_file(path) or "(empty)"
+        async def read(
+            path: str, offset: int = 1, limit: int | None = None, column: int = 1
+        ) -> str:
+            return island.workspace.read(path, offset, limit, column)
 
         @tool(
-            description=f"Overwrite {target} with new content.",
+            description="Write a file in the workspace, overwriting it if it exists.",
             parameters={"path": path_doc, "content": "Full new file content."},
         )
         async def write(path: str, content: str) -> str:
-            if error := island._file_error(path, writing=True):
-                return error
-            island._set_file(path, content)
+            island.workspace.write(path, content)
             return f"wrote {len(content)} chars to {path}"
 
         @tool(
-            description=f"Replace one exact occurrence of old_text in {target}.",
+            description="Replace one exact occurrence of old_text in a file in the workspace.",
             parameters={
                 "path": path_doc,
                 "old_text": "Exact text to replace; must occur exactly once.",
@@ -525,20 +517,12 @@ class Island:
             },
         )
         async def edit(path: str, old_text: str, new_text: str) -> str:
-            if error := island._file_error(path, writing=True):
-                return error
-            content = island._get_file(path)
-            count = content.count(old_text)
-            if count == 0:
-                return "error: old_text not found"
-            if count > 1:
-                return f"error: old_text occurs {count} times; provide a unique match"
-            island._set_file(path, content.replace(old_text, new_text, 1))
+            island.workspace.edit(path, old_text, new_text)
             return f"edited {path}"
 
         @tool
         async def run_analysis() -> str | ToolExecutionResult:
-            """Execute the current analysis.py (it may `import program`) and return its output."""
+            """Run analysis.py in the workspace and return its stdout and stderr."""
             if island.behavior.run_analysis_count >= max_analyses:
                 return "analysis budget for this commit cycle is exhausted"
             island.behavior.run_analysis_count += 1
@@ -546,9 +530,15 @@ class Island:
             island.analysis_count += 1
             number = island.analysis_count
             logger.info("island %d: analysis %d started", island.id, number)
+            program = island.workspace.read_program()
             started = perf_counter()
-            status, output = await island.executor.run_analysis(island.program, island.analysis)
+            status, output = await island.executor.run_analysis(island.workspace.root)
             elapsed = perf_counter() - started
+            after = island.workspace.read_program()
+            if after is None and program is not None:
+                output += "\n\nThis run removed program.py or made it unreadable."
+            elif after != program:
+                output += "\n\nThis run changed program.py."
             level = logging.INFO if status == "ok" else logging.WARNING
             logger.log(
                 level, "island %d: analysis %d %s in %.2fs", island.id, number, status, elapsed
@@ -567,9 +557,11 @@ class Island:
             """
             if island.commit_count >= island.cfg.evolution.max_commits:
                 return f"{island._budget_line()}\n\n{END_INSTRUCTION}"
+            program = island.workspace.read_program()
+            if program is None:
+                return "error: program.py does not exist or is not a text file, so nothing was committed"
             island.commit_count += 1
             commit_id = f"{island.id}-{island.commit_count}"
-            program = island.program
             logger.info("island %d: evaluating commit %s", island.id, commit_id)
             started = perf_counter()
             output = None
@@ -599,17 +591,21 @@ class Island:
             return island._record_commit(record)
 
         @tool
-        async def read_commit(commit_id: str) -> str:
-            """Return the full program.py source of a recorded commit.
+        async def read_commit(commit_id: str, save_to: str | None = None) -> str:
+            """Preview a recorded program or save its full source to the workspace.
 
             Args:
                 commit_id: A commit id from feedback, e.g. "2-14".
+                save_to: Write the full source to this path instead of returning a preview.
+                    Overwrites an existing file. Use "program.py" to restore the candidate.
             """
             record = island.archive.records.get(commit_id)
             if record is None or (
                 record.island_id != island.id and commit_id not in island.shown_migration_ids
             ):
                 return f"error: unknown commit id {commit_id!r}"
+            if save_to is not None:
+                island.workspace.write(save_to, record.code)
             island.behavior.read_commit_ids.append(commit_id)
             logger.info(
                 "island %d: read commit %s from island %d",
@@ -617,6 +613,14 @@ class Island:
                 commit_id,
                 record.island_id,
             )
+            if save_to is not None:
+                return f"wrote commit {commit_id} ({len(record.code)} chars) to {save_to}"
+            if len(record.code) > DISPLAY_LIMIT:
+                return (
+                    f"{record.code[:DISPLAY_LIMIT]}\n"
+                    f"... (truncated, {len(record.code)} characters total; "
+                    "pass save_to to write the full file)"
+                )
             return record.code
 
         tools = [read, write, edit, run_analysis, commit, read_commit]
@@ -626,12 +630,16 @@ class Island:
 
     def _counted(self, spec: ToolSpec) -> ToolSpec:
         """Every tool call marks the turn as active; once the request budget is
-        spent, every tool result ends the turn."""
+        spent, every tool result ends the turn. A FileError is returned to the
+        model as the result."""
         runner = cast(AsyncToolRunner, spec.runner)  # every tool above is an async def
 
         async def run(ctx, args) -> ToolExecutionResult:
             self.idle_turns = 0
-            result = await runner(ctx, args)
+            try:
+                result = await runner(ctx, args)
+            except FileError as exc:
+                result = ToolExecutionResult(output=f"error: {exc}")
             if self.requests_exhausted and END_INSTRUCTION not in result.output:
                 result = replace(result, output=f"{result.output}\n\n{END_INSTRUCTION}")
             return result

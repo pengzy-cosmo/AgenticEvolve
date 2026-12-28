@@ -6,7 +6,7 @@ Paper: [arXiv:2610.31326](https://arxiv.org/abs/2610.31326)
 
 ![Architecture](https://raw.githubusercontent.com/pengzy-cosmo/AgenticEvolve/main/docs/architecture.png)
 
-Each island is run by one LLM session that persists for the whole search. Between commits, the agent can run its own analysis scripts; only committed programs are formally evaluated. Every commit is recorded in an archive with a MAP-Elites grid per island, and islands receive elites from their ring neighbors through migration.
+Each island has its own agent and persistent workspace. Between commits, the agent can run analysis scripts and reuse their results, even after context compaction. Only `program.py` is submitted for formal evaluation. The archive records every commit and maintains a MAP-Elites grid per island. Islands receive elites from their ring neighbors through migration.
 
 ## Installation
 
@@ -62,7 +62,11 @@ resources/          optional public data, solver code, and notes
 openevolve.yaml     optional OpenEvolve settings for the comparison driver
 ```
 
-`task.description` defines the task: state the function interface, execution rules, evaluation protocol, and meaning of each metric. Use `task.resources` for public files. They are listed in the system prompt, available through the `read` tool, and copied into each analysis and evaluation directory. The candidate program can import Python modules from `resources/`. The original files are read-only; changes to execution copies are discarded after each execution.
+`task.description` defines the task: state the function interface, execution rules, evaluation protocol, and meaning of each metric. Use `task.resources` for public files. They are listed in the system prompt, available through the `read` tool, and copied next to the program for each analysis run and evaluation. The candidate program can import Python modules from `resources/`. The original files are read-only; changes to execution copies are discarded after each execution.
+
+Analysis scripts can save intermediate results in the workspace and write fitted constants directly into `program.py`. Each formal evaluation starts in a fresh directory with only `program.py` and the task resources. Include everything the candidate needs beyond those resources in `program.py`.
+
+To reuse an archived program without copying source through the model, the agent can call `read_commit` with `save_to="program.py"` to replace the current candidate or `save_to="previous.py"` to compare versions. Both forms write the complete source, even when the preview is truncated.
 
 Keep private evaluator inputs, such as hidden instances and reference values, beside the evaluator and outside the resources directory.
 
@@ -76,7 +80,8 @@ runs/<timestamp>/
   archive.jsonl  every commit, code inlined
   best.py        global best program
   best.json      its id, metrics, description
-  sessions/      model conversations, one directory per island
+  sessions/      model conversations, one directory per session
+  workspaces/    working files, one directory per island
   run.log
 ```
 

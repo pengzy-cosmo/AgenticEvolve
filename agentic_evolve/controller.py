@@ -17,6 +17,7 @@ from agentic_evolve.archive import Archive
 from agentic_evolve.config import Config
 from agentic_evolve.executor import EvaluationError, Executor
 from agentic_evolve.island import Island
+from agentic_evolve.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +51,17 @@ class Controller:
             )
         )
         logger.info("initial program evaluated: %s", initial_metrics)
+        resources = Path(self.cfg.task.resources) if self.cfg.task.resources else None
         islands = [
-            Island(i, self.cfg, archive, executor, session_dir, initial_program, initial_metrics)
+            Island(
+                i,
+                self.cfg,
+                archive,
+                executor,
+                Workspace(self.run_dir / "workspaces" / str(i), initial_program, resources),
+                session_dir,
+                initial_metrics,
+            )
             for i in range(self.cfg.evolution.num_islands)
         ]
         agent = islands[0].agent

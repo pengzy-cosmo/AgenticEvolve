@@ -78,11 +78,13 @@ async def test_analysis_executions_are_sandboxed(run_task, tmp_path):
         run_dir = await run_task(scenario, sandbox="required")
 
     output = outputs[0].split("\n\n", 1)[0].splitlines()
-    heading, evaluator, neighbor, outside, signal, network, local = output
+    heading, evaluator, neighbor, _, signal, network, local = output
     assert heading == "stdout:"
     assert evaluator != "allowed"
     assert neighbor != "allowed"
-    assert outside != "allowed" and not (tmp_path / "outside.txt").exists()
+    # Under bubblewrap this write can succeed inside the sandbox's own tmpfs, so
+    # check that no file appeared on the host.
+    assert not (tmp_path / "outside.txt").exists()
     assert signal != "allowed"
     assert network != "allowed"
     assert local == "allowed"
@@ -109,11 +111,11 @@ async def test_resources_are_readable_importable_and_read_only(run_task):
         yield usage(100)
         assert (await agent.call("read", path="data/helper.py")).startswith("VALUE = 7\n")
         refused = await agent.call("write", path="data/helper.py", content="VALUE = 8\n")
-        assert refused == "error: data/helper.py is a read-only task resource"
+        assert refused == "error: data/ is read-only"
         refused = await agent.call("edit", path="data/helper.py", old_text="7", new_text="8")
-        assert refused == "error: data/helper.py is a read-only task resource"
-        unknown = await agent.call("read", path="data/../evaluator.py")
-        assert unknown.startswith("error: unknown path")
+        assert refused == "error: data/ is read-only"
+        outside = await agent.call("read", path="data/../evaluator.py")
+        assert outside.startswith("error: invalid path")
         await agent.call("write", path="program.py", content=program)
         analysis = (
             "from pathlib import Path\n"
@@ -153,7 +155,7 @@ def test_bwrap_mounts_the_interpreter_as_the_venv_refers_to_it(tmp_path):
     interpreter = _venv_home(venv)
     assert interpreter is not None
     assert interpreter == alias
-    args = _bwrap_args([venv, interpreter], tmp_path / "work")
+    args = _bwrap_args([venv, interpreter], [tmp_path / "work"])
     mounts = {
         (args[index + 1], args[index + 2]) for index, arg in enumerate(args) if arg == "--ro-bind"
     }
@@ -240,7 +242,10 @@ async def test_output_and_result_files_are_read_defensively(run_task, tmp_path):
     assert forged["error"] == "evaluator exited with code 1"
 
 
-async def test_execution_environment_is_restricted_and_temporary(run_task, monkeypatch):
+async def test_analysis_environment_is_restricted_and_home_is_temporary(run_task, monkeypatch):
+    """The host's variables are hidden from the code. Its home and temporary files
+    are in a directory that is deleted after the run, and never in the workspace."""
+
     monkeypatch.setenv("EVOLVE_TEST_SECRET", "hidden")
 
     outputs = []
@@ -253,23 +258,22 @@ async def test_execution_environment_is_restricted_and_temporary(run_task, monke
             content=(
                 "import os, tempfile\n"
                 "from pathlib import Path\n"
-                "cwd = os.getcwd()\n"
                 "keys = ('HOME', 'TMPDIR', 'TMP', 'TEMP')\n"
-                "print(all(os.path.realpath(os.environ[key]) == cwd for key in keys))\n"
+                "print(len({os.environ[key] for key in keys}))\n"
                 "print(os.environ['OMP_NUM_THREADS'])\n"
                 "print('EVOLVE_TEST_SECRET' in os.environ)\n"
                 "with tempfile.NamedTemporaryFile(delete=False) as file:\n"
                 "    print(Path(file.name).resolve())\n"
-                "print(cwd)\n"
             ),
         )
         outputs.append(await agent.call("run_analysis"))
         await agent.call("commit", description="environment probe")
 
-    await run_task(scenario)
+    run_dir = await run_task(scenario)
 
     output = outputs[0].split("\n\n", 1)[0].splitlines()
-    heading, redirected, threads, secret, temp_file, cwd = output
-    assert [heading, redirected, threads, secret] == ["stdout:", "True", "1", "False"]
-    assert Path(temp_file).parent == Path(cwd)
-    assert not Path(cwd).exists()
+    heading, homes, threads, secret, temp_file = output
+    assert [heading, homes, threads, secret] == ["stdout:", "1", "1", "False"]
+    assert not Path(temp_file).parent.exists()
+    workspace = run_dir / "workspaces" / "0"
+    assert sorted(path.name for path in workspace.iterdir()) == ["analysis.py", "program.py"]

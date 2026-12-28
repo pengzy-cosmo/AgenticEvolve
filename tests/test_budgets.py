@@ -161,17 +161,16 @@ async def test_token_budget_accumulates_across_compaction(
 
 
 async def test_no_analysis_arm_removes_the_analysis_capability(run_task):
-    """max_analyses_per_commit=0 removes run_analysis, analysis.py, and every
-    mention of the analysis environment from the model's world; evolution
-    proceeds on program.py alone. Task resources stay listed and readable."""
+    """With max_analyses_per_commit=0 the model has no run_analysis, and the prompt
+    does not mention it. The workspace and the task resources remain available."""
 
     async def scenario(agent, prompt):
         yield usage(100)
         assert "run_analysis" not in agent.tools
         assert "analysis.py" not in agent.system
         assert "data/cases.txt" in agent.system
-        error = await agent.call("write", path="analysis.py", content="print(1)\n")
-        assert "unknown path 'analysis.py'" in error
+        await agent.call("write", path="notes.md", content="kept\n")
+        assert await agent.call("read", path="notes.md") == "kept\n"
         assert await agent.call("read", path="data/cases.txt") == "1\n"
         await agent.call("write", path="program.py", content="SCORE = 1\nFEATURE = 0.5\n")
         await agent.call("commit", description="no analysis capability")

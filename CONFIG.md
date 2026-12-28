@@ -9,7 +9,7 @@ task:                                # required
   description: |                       # given verbatim to the model in the system prompt
     ...
   # resources: resources               # optional public files, available through read
-                                       # and copied into each execution directory
+                                       # and copied for each execution
 
 llm:
   model: deepseek-flash                # required; the only required llm field
@@ -74,4 +74,4 @@ llm:
 
 ## Modes
 
-`max_analyses_per_commit` defines the two modes. With a positive value (Full) the model has `analysis.py` and `run_analysis` and may execute code between formal evaluations; with 0 (No-analysis) those are removed from the tools and the system prompt, and the model only edits, commits, and reads history. The compaction settings, budgets, and archive behave identically in both.
+`max_analyses_per_commit` defines the two modes. With a positive value (Full) the model has `run_analysis`, which executes the workspace's `analysis.py` between formal evaluations; with 0 (No-analysis) the tool and its description are removed, and the model only edits files, commits, and reads history. The workspace, compaction settings, budgets, and archive behave identically in both.

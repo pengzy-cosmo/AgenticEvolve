@@ -1,8 +1,10 @@
 """Subprocess execution of analysis runs and formal evaluations.
 
-Executions use fresh temporary directories, a restricted environment, and
-optional OS sandboxing. The evaluator and candidate share a process and read
-permissions, including access to private evaluator inputs.
+Analysis runs in the island's workspace, where files are kept between runs. Each
+formal evaluation runs in a new temporary directory that contains only program.py
+and the task resources. Both use a restricted environment and optional OS
+sandboxing. The evaluator and candidate share a process and read permissions,
+including access to private evaluator inputs.
 
 Analysis output is returned to the model. Evaluation failures return a summary
 of the runner's exception record, keeping raw stdout and stderr in the archive.
@@ -33,8 +35,10 @@ _RUNNER_PATH = Path(__file__).parent / "_eval_runner.py"
 METRICS_FILENAME = "metrics.json"
 ERROR_FILENAME = "error.json"
 _RESULT_LIMIT = 1_000_000  # bytes
-# -E ignores PYTHON* variables, -s skips the user site-packages directory.
-_INTERPRETER = [sys.executable, "-E", "-s"]
+# -E ignores PYTHON* variables and -s skips the user site-packages directory.
+# -B prevents imports from writing .pyc files. A cached module could hide a
+# same-size edit made within the same second in a persistent workspace.
+_INTERPRETER = [sys.executable, "-E", "-s", "-B"]
 
 
 class EvaluationError(Exception):
@@ -55,17 +59,21 @@ class Executor:
         self.sandbox = _select_sandbox(cfg.sandbox)
         logger.info("execution sandbox: %s", self.sandbox or "none")
 
-    async def run_analysis(self, program: str, analysis: str) -> tuple[str, str]:
-        """Run analysis.py next to program.py; return (status, truncated output text)."""
+    async def run_analysis(self, workspace: Path) -> tuple[str, str]:
+        """Run analysis.py in the workspace; return (status, truncated output text)."""
 
-        tmp = Path(tempfile.mkdtemp(prefix="evolve-analysis-"))
+        # Library caches and temporary files go here so that they do not pile up in
+        # the workspace.
+        home = Path(tempfile.mkdtemp(prefix="evolve-analysis-"))
         try:
-            (tmp / "program.py").write_text(program)
-            (tmp / "analysis.py").write_text(analysis)
-            self._copy_resources(tmp)
-            code, out, err, timed_out = await self._run([*_INTERPRETER, "analysis.py"], tmp)
+            self._copy_resources(workspace)
+            code, out, err, timed_out = await self._run(
+                [*_INTERPRETER, "analysis.py"], workspace, home, self.cfg.analysis_timeout
+            )
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _remove(home)
+            if self.resources is not None:
+                _remove(workspace / self.resources.name)
 
         parts = []
         if timed_out:
@@ -98,7 +106,9 @@ class Executor:
                 str(metrics_path),
                 str(error_path),
             ]
-            code, out, err, timed_out = await self._run(cmd, tmp, evaluation=True)
+            code, out, err, timed_out = await self._run(
+                cmd, tmp, tmp, self.cfg.eval_timeout, evaluation=True
+            )
             if timed_out:
                 raise EvaluationError(
                     f"evaluation timed out after {self.cfg.eval_timeout}s", status="timeout"
@@ -123,19 +133,23 @@ class Executor:
                 )
             return metrics
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _remove(tmp)
 
-    def _copy_resources(self, tmp: Path) -> None:
+    def _copy_resources(self, cwd: Path) -> None:
+        """Copy the task resources into cwd, replacing anything with the same name."""
+
         if self.resources is not None:
-            shutil.copytree(self.resources, tmp / self.resources.name)
+            _remove(cwd / self.resources.name)
+            shutil.copytree(self.resources, cwd / self.resources.name)
 
     async def _run(
-        self, cmd: list[str], cwd: Path, *, evaluation: bool = False
+        self, cmd: list[str], cwd: Path, home: Path, timeout: float, *, evaluation: bool = False
     ) -> tuple[int | None, str, str, bool]:
-        """Run with a restricted environment and clean up the process group on exit."""
+        """Run with a restricted environment and clean up the process group on exit.
+        HOME and the temporary directory variables point to home."""
 
         env = {"PATH": os.environ.get("PATH", os.defpath)}
-        env |= {key: str(cwd) for key in ("HOME", "TMPDIR", "TMP", "TEMP")}
+        env |= {key: str(home) for key in ("HOME", "TMPDIR", "TMP", "TEMP")}
         env |= {
             key: "1"
             for key in (
@@ -146,7 +160,7 @@ class Executor:
             )
         }
         if self.sandbox is not None:
-            cmd = self._sandboxed(cmd, cwd.resolve(), evaluation)
+            cmd = self._sandboxed(cmd, cwd.resolve(), home.resolve(), evaluation)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=cwd,
@@ -160,7 +174,7 @@ class Executor:
         try:
             out, err, code = await asyncio.wait_for(
                 asyncio.gather(self._drain(proc.stdout), self._drain(proc.stderr), proc.wait()),
-                self.cfg.eval_timeout if evaluation else self.cfg.analysis_timeout,
+                timeout,
             )
         except TimeoutError:
             return None, "", "", True
@@ -181,22 +195,29 @@ class Executor:
             text += f"\n... (truncated, {total} bytes total)"
         return text
 
-    def _sandboxed(self, cmd: list[str], cwd: Path, evaluation: bool) -> list[str]:
-        """Wrap cmd in the platform sandbox."""
+    def _sandboxed(self, cmd: list[str], cwd: Path, home: Path, evaluation: bool) -> list[str]:
+        """Wrap cmd in the platform sandbox, which can write only to cwd and home."""
 
-        readable = [Path(sys.prefix), Path(sys.base_prefix), _RUNNER_PATH.parent, cwd]
-        if (home := _venv_home(Path(sys.prefix))) is not None:
-            readable.append(home)
+        writable = list(dict.fromkeys([cwd, home]))
+        readable = [Path(sys.prefix), Path(sys.base_prefix), _RUNNER_PATH.parent, *writable]
+        if (interpreter := _venv_home(Path(sys.prefix))) is not None:
+            readable.append(interpreter)
         if evaluation:
             readable.append(self.evaluator_path.parent)
         if self.sandbox == "sandbox-exec":
             import pwd
 
-            home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
-            # The temporary root holds the other executions' directories.
-            hidden = [home, self.run_dir, self.evaluator_path.parent, Path(tempfile.gettempdir())]
-            return ["sandbox-exec", "-p", _seatbelt_profile(readable, cwd, hidden), *cmd]
-        return [*_bwrap_args(readable, cwd), *cmd]
+            user_home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+            # The run directory contains the other islands' workspaces, and the
+            # temporary root contains the directories of other executions.
+            hidden = [
+                user_home,
+                self.run_dir,
+                self.evaluator_path.parent,
+                Path(tempfile.gettempdir()),
+            ]
+            return ["sandbox-exec", "-p", _seatbelt_profile(readable, writable, hidden), *cmd]
+        return [*_bwrap_args(readable, writable), *cmd]
 
     def _summary(self, error: dict, cwd: Path) -> str:
         """Keep messages raised in task code: the evaluator's directory and the
@@ -237,6 +258,31 @@ class Executor:
         except ProcessLookupError:
             pass
         await proc.wait()
+
+
+def _chmod_tree(root: Path) -> None:
+    os.chmod(root, 0o700)
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                _chmod_tree(Path(entry.path))
+            else:
+                os.chmod(entry.path, 0o600)
+
+
+def _remove(path: Path) -> None:
+    """Delete a file, symlink, or directory if it exists."""
+
+    if not path.is_dir() or path.is_symlink():
+        path.unlink(missing_ok=True)
+        return
+    try:
+        shutil.rmtree(path)
+    except PermissionError:
+        _chmod_tree(path)
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _read_result(path: Path) -> Any:
@@ -313,7 +359,7 @@ def _venv_home(prefix: Path) -> Path | None:
     return None
 
 
-def _seatbelt_profile(readable: list[Path], writable: Path, hidden: list[Path]) -> str:
+def _seatbelt_profile(readable: list[Path], writable: list[Path], hidden: list[Path]) -> str:
     """macOS Seatbelt profile. A later rule wins, so the readable paths inside the
     hidden directories are allowed after the deny. Metadata stays readable
     everywhere; the interpreter cannot start without it. Seatbelt matches
@@ -333,7 +379,7 @@ def _seatbelt_profile(readable: list[Path], writable: Path, hidden: list[Path]) 
             "(allow file-read-metadata)",
             f"(allow file-read* {subpaths(readable)})",
             "(deny file-write*)",
-            f'(allow file-write* {subpaths([writable])} (literal "/dev/null"))',
+            f'(allow file-write* {subpaths(writable)} (literal "/dev/null"))',
         ]
     )
 
@@ -342,9 +388,10 @@ def _quote(path: Path) -> str:
     return str(path).replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _bwrap_args(readable: list[Path], writable: Path) -> list[str]:
+def _bwrap_args(readable: list[Path], writable: list[Path]) -> list[str]:
     """bubblewrap invocation: only the system directories and the readable paths
-    are mounted; unsharing every namespace removes the network."""
+    are mounted; unsharing every namespace removes the network. The command runs
+    in the first writable directory."""
 
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--proc", "/proc", "--dev", "/dev"]
     args += ["--tmpfs", "/tmp"]
@@ -358,5 +405,6 @@ def _bwrap_args(readable: list[Path], writable: Path) -> list[str]:
     mounts = dict.fromkeys(p for path in readable for p in (path, path.resolve()))
     for path in mounts:
         args += ["--ro-bind", str(path), str(path)]
-    args += ["--bind", str(writable), str(writable), "--chdir", str(writable)]
-    return args
+    for path in writable:
+        args += ["--bind", str(path), str(path)]
+    return [*args, "--chdir", str(writable[0])]
