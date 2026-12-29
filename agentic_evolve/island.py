@@ -606,7 +606,9 @@ class Island:
                 commit_id: A commit id from feedback, e.g. "2-14".
             """
             record = island.archive.records.get(commit_id)
-            if record is None:
+            if record is None or (
+                record.island_id != island.id and commit_id not in island.shown_migration_ids
+            ):
                 return f"error: unknown commit id {commit_id!r}"
             island.behavior.read_commit_ids.append(commit_id)
             logger.info(

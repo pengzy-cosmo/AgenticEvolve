@@ -36,9 +36,13 @@ async def test_multi_island_evolution_uses_analysis_and_shares_programs(run_task
             yield usage(100)
             await agent.call("commit", description="analysis-guided improvement")
             first_commit.set()
+            await agent.call("commit", description="second commit")
             return
 
         await first_commit.wait()
+        yield usage(100)
+        feedback = await agent.call("commit", description="baseline before migration")
+        assert "0-1" in feedback_section(feedback, "Migration candidates")
         source = await agent.call("read_commit", commit_id="0-1")
         await agent.call("write", path="program.py", content=source)
         await agent.call(
@@ -47,21 +51,20 @@ async def test_multi_island_evolution_uses_analysis_and_shares_programs(run_task
             old_text="SCORE = 49\nFEATURE = 0",
             new_text="SCORE = 50\nFEATURE = 0.8",
         )
-        yield usage(100)
         await agent.call("commit", description="improved neighboring program")
 
-    run_dir = await run_task(scenario, islands=2, resources={"cases.txt": "2 4 7\n"})
-    first, best = archive_records(run_dir)
+    run_dir = await run_task(
+        scenario, islands=2, max_commits=2, migration_interval=1, resources={"cases.txt": "2 4 7\n"}
+    )
+    records = {record["id"]: record for record in archive_records(run_dir)}
 
-    assert first["id"] == "0-1"
-    assert first["metrics"] == {"score": 49.0, "feature": 0.0}
-    assert first["behavior"]["run_analysis_count"] == 1
-    assert first["behavior"]["context_tokens"] == 100
-    assert best["id"] == "1-1"
-    assert best["behavior"]["read_commit_ids"] == ["0-1"]
+    assert records["0-1"]["metrics"] == {"score": 49.0, "feature": 0.0}
+    assert records["0-1"]["behavior"]["run_analysis_count"] == 1
+    assert records["0-1"]["behavior"]["context_tokens"] == 100
+    assert records["1-2"]["behavior"]["read_commit_ids"] == ["0-1"]
     assert (run_dir / "best.py").read_text() == "SCORE = 50\nFEATURE = 0.8\n"
     best_info = json.loads((run_dir / "best.json").read_text())
-    assert best_info["id"] == "1-1"
+    assert best_info["id"] == "1-2"
     assert best_info["metrics"] == {"score": 50.0, "feature": 0.8}
 
 
@@ -147,3 +150,43 @@ async def test_migration_candidates_are_shown_once(run_task):
 
     assert "1-1" in feedback_section(feedbacks[0], "Migration candidates")
     assert "Migration candidates" not in feedbacks[1]
+
+
+async def test_read_commit_rejects_unmigrated_commits_from_other_islands(run_task):
+    """An island can read its own commits and commits migrated to it, but cannot
+    probe other islands' commits by guessing their ids."""
+
+    others_ready = asyncio.Event()
+    completed_others = 0
+    results = {}
+
+    async def scenario(agent, prompt):
+        nonlocal completed_others
+        island = int(agent.session_id)
+        if island == 0:
+            await others_ready.wait()
+            results["before_migration"] = await agent.call("read_commit", commit_id="1-1")
+        await agent.call(
+            "write",
+            path="program.py",
+            content=f"SCORE = {island + 1}\nFEATURE = {island / 4}\n",
+        )
+        yield usage(100)
+        await agent.call("commit", description=f"island {island}")
+        if island == 0:
+            results["own"] = await agent.call("read_commit", commit_id="0-1")
+            results["migrated"] = await agent.call("read_commit", commit_id="1-1")
+            results["non_neighbor"] = await agent.call("read_commit", commit_id="2-1")
+        else:
+            completed_others += 1
+            if completed_others == 3:
+                others_ready.set()
+
+    run_dir = await run_task(scenario, islands=4, migration_interval=1)
+    records = {record["id"]: record for record in archive_records(run_dir)}
+
+    assert results["before_migration"] == "error: unknown commit id '1-1'"
+    assert records["0-1"]["behavior"]["read_commit_ids"] == []
+    assert "SCORE = 1" in results["own"]
+    assert "SCORE = 2" in results["migrated"]
+    assert results["non_neighbor"] == "error: unknown commit id '2-1'"
