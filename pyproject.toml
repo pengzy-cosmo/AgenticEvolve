@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "python-agentic-evolve"
-version = "0.4.2"
+version = "0.4.3"
 description = "AgenticEvolve: LLM program evolution by persistent agentic sessions."
 readme = "README.md"
 license = "MIT"
@@ -31,7 +31,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "mycode-sdk==0.23.2",
+    "mycode-sdk==0.23.3",
     "pyyaml>=6.0",
 ]
 

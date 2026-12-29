@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["matplotlib", "mycode-sdk==0.23.2", "pyyaml"]
+# dependencies = ["matplotlib", "mycode-sdk==0.23.3", "pyyaml"]
 # ///
 """Anytime curves for one or more runs.
 

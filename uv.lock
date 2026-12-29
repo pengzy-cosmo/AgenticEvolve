@@ -605,7 +605,7 @@ wheels = [
 
 [[package]]
 name = "mycode-sdk"
-version = "0.23.2"
+version = "0.23.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -616,9 +616,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/df/a411080a8831fc4dc1130a5995681146af8747368b9965660bc981210dbb/mycode_sdk-0.23.2.tar.gz", hash = "sha256:148431988f71c4932c50be84cdc659b0837c2aac5769f7e24866068909ebf410", size = 64641, upload-time = "2026-12-20T13:15:09.049Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/a9/999f3ba7409230419ceecaf9ca9e9c1b66d9a7d7249c42503be01436c5b8/mycode_sdk-0.23.3.tar.gz", hash = "sha256:a77d820a6ad995b545ad6cceb02d30cee0b16909baaa84f4067140687b73a754", size = 65673, upload-time = "2026-12-29T08:02:59.932Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/18/6f5d380c6fbb6c4643dddbaeb8088c27a9d988bef187a685d38db77e0f63/mycode_sdk-0.23.2-py3-none-any.whl", hash = "sha256:e3d5a8871353cdd3dc44c1d98e7b8749664d9e34235b445f12560a780be3e4ef", size = 75453, upload-time = "2026-12-20T13:15:06.271Z" },
+    { url = "https://files.pythonhosted.org/packages/91/a6/3d7ee745352a49ddd49b9d2154c9bf76781e5935d7d75ca609b69f792dab/mycode_sdk-0.23.3-py3-none-any.whl", hash = "sha256:6834e5740293c14f408e52f3aea0388ee05a77de0327b34797c3b9e54548d90d", size = 76430, upload-time = "2026-12-29T08:02:57.783Z" },
 ]
 
 [[package]]
@@ -930,7 +930,7 @@ wheels = [
 
 [[package]]
 name = "python-agentic-evolve"
-version = "0.4.2"
+version = "0.4.3"
 source = { editable = "." }
 default-groups = ["dev", "examples"]
 dependencies = [
@@ -956,7 +956,7 @@ openevolve = [
 
 [package.metadata]
 requires-dist = [
-    { name = "mycode-sdk", specifier = "==0.23.2" },
+    { name = "mycode-sdk", specifier = "==0.23.3" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 
