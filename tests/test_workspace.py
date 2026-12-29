@@ -86,6 +86,7 @@ async def test_file_tools_stay_inside_the_workspace(run_task, tmp_path):
             "leak.py",
             "leaks/evaluator.py",
             "loop",
+            "loop/x.py",
             "bad\x00name",
             "../0/leak.py",
             str(evaluator),

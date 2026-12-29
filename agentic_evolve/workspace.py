@@ -158,18 +158,25 @@ class Workspace:
             f"invalid path {path!r}: it must be relative to the workspace, stay inside"
             " it, and contain no symlinks"
         )
-        if rel.is_absolute() or rel.drive:
+        if rel.is_absolute() or rel.drive or not rel.parts or ".." in rel.parts:
             raise FileError(invalid)
         if self.resources is not None and rel.parts[:1] == (self.resources.name,):
             if writing:
                 raise FileError(f"{self.resources.name}/ is read-only")
             if rel.as_posix() in self._resource_names:
                 return self.resources.parent / rel
-        target = self.root / rel
+        # Check every component with is_symlink() explicitly: on Python 3.13+ on
+        # Linux, resolve(strict=False) returns a symlink loop unchanged instead of
+        # raising RuntimeError, which would otherwise pass resolved == target.
+        target = self.root
         try:
+            for part in rel.parts:
+                target = target / part
+                if target.is_symlink():
+                    raise FileError(invalid)
             resolved = target.resolve()
         except (OSError, RuntimeError, ValueError):
             raise FileError(invalid) from None
-        if target == self.root or not target.is_relative_to(self.root) or resolved != target:
+        if resolved != target:
             raise FileError(invalid)
         return target
